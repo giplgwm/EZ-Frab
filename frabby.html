@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FRAB Generator</title>
+
+<style>
+body {
+    font-family: Arial, sans-serif;
+    background: #f5f5f5;
+    margin: 20px;
+}
+
+.container {
+    max-width: 1400px;
+    margin: auto;
+}
+
+textarea {
+    width: 100%;
+    box-sizing: border-box;
+    font-family: Consolas, monospace;
+    padding: 10px;
+}
+
+#input {
+    height: 350px;
+}
+
+#output {
+    height: 900px;
+}
+
+button {
+    padding: 10px 20px;
+    margin-right: 8px;
+    cursor: pointer;
+}
+
+.controls {
+    margin: 10px 0;
+}
+
+#status {
+    color: green;
+    margin-left: 10px;
+}
+</style>
+</head>
+<body>
+
+<div class="container">
+
+<h1>FRAB Generator</h1>
+
+<p>
+Paste a complete COPS job export below and click Generate FRAB.<br>
+Shortcut: Ctrl+Enter
+</p>
+
+<textarea id="input"></textarea>
+
+<div class="controls">
+    <button onclick="generateFRAB()">Generate FRAB</button>
+    <button onclick="copyOutput()">Copy FRAB</button>
+    <span id="status"></span>
+</div>
+
+<textarea id="output"></textarea>
+
+</div>
+
+<script>
+
+function extract(text, regex, group = 1) {
+    const match = text.match(regex);
+    return match ? match[group].trim() : "";
+}
+
+function value(v) {
+    if (v === null || v === undefined) {
+        return "";
+    }
+
+    return String(v)
+        .replace(/\r/g, "")
+        .replace(/\n+/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+}
+
+function line(label, valueText) {
+    const v = value(valueText);
+    return v ? `${label}${v}` : `${label}`;
+}
+
+function generateFRAB() {
+
+    const text = document.getElementById('input').value;
+
+    const data = {};
+
+    //
+    // SITE
+    //
+
+    data.siteId =
+        extract(text,/Site ID:\s*([A-Z0-9]+)/i);
+
+    data.address =
+        extract(text,/Address:\s*(.*?)\s*City:/is);
+
+    data.city =
+        extract(text,/City:\s*(.*?)\s*State/i);
+
+    data.stateZip =
+        extract(text,/State\s*\/\s*Zip:\s*(.+)/i);
+
+    data.customerAddress = value(data.address);
+
+    //
+    // DEVICE
+    //
+
+    data.deviceName =
+        extract(text,/Device Name:\s*(.+)/i);
+
+    data.deviceType =
+        extract(text,/Device Type:\s*(.+)/i);
+
+    data.devicePort =
+        extract(text,/Device Port:\s*(.+)/i);
+
+    //
+    // CIRCUIT
+    //
+
+    data.circuitId =
+        extract(
+            text,
+            /Lumen Circuit ID:\s*([A-Z0-9\/\-]+)/i
+        );
+
+    //
+    // PROPERTY MANAGEMENT
+    //
+
+    data.proprietaryManagement =
+        extract(
+            text,
+            /-Proprietary\/Riser management:\s*(.*?)\s*-Property Management:/is
+        );
+
+    data.propertyManagement =
+        extract(
+            text,
+            /-Property Management:\s*(.*?)\s*-Site ID:/is
+        );
+
+    //
+    // FIBER INFO
+    //
+
+    data.existingFiber =
+        extract(
+            text,
+            /Was existing Lumen fiber used\?\s*([YN])/i
+        );
+
+    data.fiberDistance =
+        extract(
+            text,
+            /FIBER DUE TO DISTANCE:\s*([YN])/i
+        );
+
+    //
+    // EXTENSION NARRATIVE
+    //
+
+    data.extensionNarrative =
+    extract(
+        text,
+        /Tech extended.*?(?=-Jumper\/patch cord patched into port:|FIBER DUE TO DISTANCE:)/is,
+        0
+    )
+    .replace(/\s+/g, " ")
+    .replace(",", "")
+    .trim();
+
+if (data.circuitId && data.extensionNarrative) {
+
+    data.extensionNarrative =
+        data.extensionNarrative.replace(
+            /ID#\s*.*?(?=, and photos|\.|$)/i,
+            `${data.circuitId}`
+        );
+
+}
+
+    //
+    // JUMPER NOTE
+    //
+
+    data.jumperNote =
+    extract(
+        text,
+        /-Jumper\/patch cord patched into port:.*?(?=FIBER DUE TO DISTANCE:)/is,
+	0
+    )
+    .replace(/\s+/g* " ")
+    .trim();
+
+    //
+    // DEMARC
+    //
+
+    data.demarc =
+        extract(text,/Demarc:\s*(.+)/i);
+
+    if (/Basement/i.test(data.demarc)) {
+        data.popFloor = "Basement";
+    }
+
+    if (/telco/i.test(data.demarc)) {
+        data.popRoom = "telco";
+    }
+
+    //
+    // STRANDS
+    //
+
+    const strandMatches =
+        [...data.extensionNarrative.matchAll(/using strands\s*([0-9,]+)/ig)];
+
+    if (strandMatches.length >= 1) {
+        data.mpoePorts = strandMatches[0][1];
+    }
+
+    if (strandMatches.length >= 2) {
+        data.customerPorts = strandMatches[1][1];
+        data.level3Ports = strandMatches[1][1];
+    }
+
+    //
+    // CUSTOMER LOCATION
+    //
+
+    const customerLocationMatch =
+        data.extensionNarrative.match(
+            /to the (\d+(?:st|nd|rd|th) floor),\s*(.+?)\s*using strands/i
+        );
+
+    if (customerLocationMatch) {
+
+        data.customerLocation =
+            `${customerLocationMatch[1]}, ${customerLocationMatch[2]}`;
+
+        data.customerFloor =
+            customerLocationMatch[1]
+                .replace(" floor","");
+
+        data.customerRoom =
+            customerLocationMatch[2]
+                .replace(" room","")
+                .trim();
+    }
+
+    //
+    // MIDPOINT LOCATION
+    //
+
+    const midpointMatch =
+        data.extensionNarrative.match(
+            /to the (\d+(?:st|nd|rd|th) floor),\s*(riser room)/i
+        );
+
+    if (midpointMatch) {
+        data.level3Location =
+            `${midpointMatch[1]}, ${midpointMatch[2]}`;
+    }
+
+    //
+    // SUITE
+    //
+
+    data.suite =
+        extract(text,/suite\s*(\d+)/i);
+
+    //
+    // TERM ENDS
+    //
+
+    data.termEnds =
+        extract(
+            text,
+            /term ends.*?([A-Z]+\/[A-Z]+)/is
+        );
+
+    if (/SC\/LC/i.test(data.termEnds)) {
+        data.popConnector = "SC";
+        data.customerConnector = "LC";
+    }
+
+    //
+    // WALL MOUNT
+    //
+
+    if (/wall mount|wall-mounted|wall mounted/i.test(text)) {
+        data.customerMount = "WM";
+    }
+
+    //
+    // DEFAULTS
+    //
+
+    data.popAisle = "";
+    data.popBay = "";
+    data.popRackSize = "";
+    data.riserColors = "";
+    data.popRMU = "";
+    data.popLabel = "";
+    data.popRMUSize = "";
+    data.popTotalPorts = "";
+    data.customerTotalPorts = "";
+
+    //
+    // FRAB
+    //
+
+    const frab = `
+${value(data.extensionNarrative)}
+${value(data.jumperNote)}
+${line("FIBER DUE TO DISTANCE: ", data.fiberDistance)}
+${line("Was existing Lumen fiber used? ", data.existingFiber)}
+${line("-Proprietary/Riser management: ", data.proprietaryManagement)}
+${line("-Property Management: ", data.propertyManagement)}
+${line("-Site ID: ", data.siteId)}
+
+L3 POP INFO
+${line("Floor - ", data.popFloor)}
+${line("Room - ", data.popRoom)}
+${line("Aisle – Wall Mount (WM) / Rack Aisle: ", data.popAisle)}
+${line("Bay – Wall Mount (WM) / Rack Bay: ", data.popBay)}
+${line("Rack Size ", data.popRackSize)}
+${line("MPOE ports –", data.mpoePorts)}
+${line("Riser Strands –", data.riserColors)}
+
+L3 Rack INFO
+${line("RMU location of riser FDP in rack or WM location –", data.popRMU)}
+${line("Label (if any) - ", data.popLabel)}
+${line("Total RMU size of panel or WM - ", data.popRMUSize)}
+${line("How many total ports - ", data.popTotalPorts)}
+${line("connector type –", data.popConnector)}
+
+RISER INFO
+${line("Level3 A location– ", data.level3Location)}
+${line("Level3 A location ports –", data.level3Ports)}
+
+${line("CUSTOMER Address: ", data.customerAddress)}
+${line("Customer location – ", data.customerLocation)}
+${line("Ports used - ", data.customerPorts)}
+CUSTOMER IT ROOM INFO
+${line("Floor - ", data.customerFloor)}
+${line("Room - ", data.customerRoom)}
+${line("Aisle - Wall Mount (WM) ", data.customerMount)}
+${line("Bay - Wall Mount (WM) ", data.customerMount)}
+${line("Rack size 19” or 23” -", data.customerMount)}
+${line("RMU location of customer FDP in rack - ", data.customerMount)}
+${line("Total RMU size of panel – ", data.customerMount)}
+${line("How many total ports - ", data.customerTotalPorts)}
+${line("connector type –", data.customerConnector)}
+`;
+
+    const finalFrab = frab
+        .replace(/\r/g, "")
+        .replace(/[ \t]+\n/g, "\n")
+        .replace(/\n[ \t]+\n/g, "\n\n")
+        .replace(/\n{3,}/g, "\n\n")
+        .replace(/[ ]{2,}/g, " ")
+        .trim();
+
+    document.getElementById('output').value = finalFrab;
+
+    document.getElementById('status').textContent =
+        "FRAB Generated";
+}
+
+function copyOutput() {
+
+    const output =
+        document.getElementById('output');
+
+    output.select();
+
+    navigator.clipboard.writeText(output.value);
+
+    document.getElementById('status').textContent =
+        "Copied to clipboard";
+}
+
+document
+    .getElementById("input")
+    .addEventListener("keydown", function(e) {
+
+        if (e.ctrlKey && e.key === "Enter") {
+            generateFRAB();
+        }
+
+    });
+
+</script>
+
+</body>
+</html>
